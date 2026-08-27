@@ -1260,17 +1260,21 @@ window.onerror = function(message, source, lineno, colno, error){
   // since the script runs as you and is deployed with "Anyone" access.
   async function scriptLoad(){
     if (!APPS_SCRIPT_URL) return null;
+    window.__lastLoadError = null;
     try {
       var url = APPS_SCRIPT_URL + "?secret=" + encodeURIComponent(APP_SECRET);
       var res = await fetch(url, { method: "GET" });
-      if (!res.ok) return null;
+      if (!res.ok) { window.__lastLoadError = "HTTP " + res.status; return null; }
       var text = await res.text();
       var parsed = JSON.parse(text);
-      if (parsed && parsed.status === "error") return null;
+      if (parsed && parsed.status === "error") { window.__lastLoadError = "backend: " + parsed.message; return null; }
       if (parsed && parsed.current) {
         return { current: parsed.current, history: parsed.history || [] };
       }
-    } catch(e){}
+      window.__lastLoadError = "unexpected response shape";
+    } catch(e){
+      window.__lastLoadError = (e && e.message) ? e.message : String(e);
+    }
     return null;
   }
   async function scriptSave(current, history){
@@ -1294,6 +1298,8 @@ window.onerror = function(message, source, lineno, colno, error){
       if (remote) {
         setGoogleStatus("Synced with your Google Drive data.", "connected");
         return remote;
+      } else {
+        setGoogleStatus("Couldn't load cloud data (" + (window.__lastLoadError || "unknown reason") + ") — showing local copy instead.", "warn");
       }
     }
     var fb = await loadDataFallback();
