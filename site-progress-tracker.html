@@ -1,0 +1,1503 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Site Progress Tracker</title>
+<!--
+  ============================================================================
+  GOOGLE DRIVE SETUP — one-time, do this before the "Connect Google" button
+  will work. Takes about 5 minutes.
+
+  1. Go to https://console.cloud.google.com/ and create a project (or pick
+     an existing one).
+  2. APIs & Services → Library → enable the "Google Drive API".
+  3. APIs & Services → OAuth consent screen → set it up as "External" (or
+     "Internal" if you're on a Workspace account), add your own Google
+     account as a Test user if it asks. You do not need to publish/verify
+     the app for personal use — "Testing" mode is fine.
+  4. APIs & Services → Credentials → Create Credentials → OAuth client ID
+     → Application type: "Web application".
+     - Under "Authorized JavaScript origins" add the exact URL you will
+       open this file from, e.g. https://yourname.github.io or
+       http://localhost:5500 (opening the file directly as file:// will
+       NOT work — Google requires http/https origins, so host it
+       somewhere simple: GitHub Pages, Netlify, or `python3 -m http.server`
+       on your own machine for local use).
+  5. Copy the generated Client ID (ends in .apps.googleusercontent.com)
+     and paste it into GOOGLE_CLIENT_ID below.
+
+  Your data is stored in a hidden per-app folder in your own Drive
+  ("appDataFolder") — it won't show up in your regular Drive file list,
+  and no one but this app (using your own Client ID) can read it.
+
+  If you skip this setup, the app still works exactly as before, falling
+  back to the built-in cloud storage (if available) or this-session-only
+  storage — nothing else changes.
+  ============================================================================
+-->
+<script>
+  window.APP_CONFIG = {
+    // Paste your OAuth Client ID from step 5 above between the quotes.
+    GOOGLE_CLIENT_ID: "663073566781-3m4denn59tkf1j7tl89glkog6087fid2.apps.googleusercontent.com",
+    // New, simpler cloud sync — paste the Apps Script Web app URL here
+    // (ends in /exec). When set, this is used instead of the Google
+    // sign-in flow above, which is no longer needed.
+    APPS_SCRIPT_URL: "https://script.google.com/macros/s/AKfycbw4uHiM9J8NRUKINQrkDHQxfSgRafuFWJb9efXAPp0Nb9J4mb036igKDJsCzCDhiMAR/exec",
+    // Must match SECRET in the Apps Script backend — protects your data
+    // from anyone else who might find this URL.
+    APP_SECRET: "Mahir2026",
+    DRIVE_FILE_NAME: "site-progress-tracker-data.json",
+    DRIVE_SCOPE: "https://www.googleapis.com/auth/drive.appdata"
+  };
+</script>
+<!-- Google Identity Services script is now loaded dynamically further down,
+     with proper load/error detection, so a blocked or failed load shows a
+     clear message instead of "Loading..." forever. -->
+<script>window.__gsiLoadFailed = false;</script>
+<style>
+  :root{
+    --bg:#12181f; --panel:#1a222c; --border:#2a3542; --accent:#e8a33d;
+    --accentSoft:#e8a33d22; --text:#eef2f6; --muted:#8b98a5; --danger:#e8664d; --lockedBg:#0c1116;
+  }
+  * { box-sizing: border-box; }
+  html,body{ margin:0; padding:0; background:var(--bg); color:var(--text);
+    font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif; }
+  body{ padding-bottom:96px; }
+  header.top{ display:flex; justify-content:space-between; align-items:flex-start;
+    padding:20px 16px 12px; border-bottom:1px solid var(--border); }
+  .eyebrow{ font-size:11px; letter-spacing:1.5px; color:var(--accent); font-weight:700; margin-bottom:4px; }
+  .title{ font-size:18px; font-weight:700; }
+  input[type=date]{ background:var(--panel); border:1px solid var(--border); color:var(--text);
+    border-radius:8px; padding:8px 10px; font-size:13px; }
+  input[type=date]::-webkit-calendar-picker-indicator{ filter:invert(0.6); }
+  .lockBar{ display:flex; align-items:center; gap:10px; padding:10px 16px; background:var(--panel);
+    border-bottom:1px solid var(--border); font-size:12.5px; }
+  .lockBar label{ display:flex; align-items:center; gap:8px; cursor:pointer; }
+  .switch{ position:relative; width:38px; height:22px; flex-shrink:0; }
+  .switch input{ opacity:0; width:0; height:0; }
+  .slider{ position:absolute; inset:0; background:#333c47; border-radius:22px; transition:.15s; }
+  .slider:before{ content:""; position:absolute; height:16px; width:16px; left:3px; bottom:3px;
+    background:white; border-radius:50%; transition:.15s; }
+  input:checked + .slider{ background:var(--accent); }
+  input:checked + .slider:before{ transform:translateX(16px); }
+  .lockHint{ color:var(--muted); }
+  nav.tabs{ display:flex; gap:6px; overflow-x:auto; padding:12px 16px; border-bottom:1px solid var(--border); }
+  .tabbtn{ flex-shrink:0; background:transparent; border:1px solid var(--border); color:var(--muted);
+    border-radius:20px; padding:8px 14px; font-size:13px; cursor:pointer; }
+  .tabbtn.active{ background:var(--accentSoft); border-color:var(--accent); color:var(--accent); font-weight:600; }
+  main{ padding:16px; display:flex; flex-direction:column; gap:14px; }
+  .pane{ display:none; flex-direction:column; gap:14px; }
+  .pane.active{ display:flex; }
+  .card{ background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:16px; }
+  .cardTitle{ font-size:14px; font-weight:700; margin-bottom:4px; }
+  .cardSub{ font-size:11px; color:var(--muted); margin-bottom:12px; }
+  .unitTag{ font-size:11px; color:var(--muted); font-weight:400; margin-left:6px; }
+  .grid{ display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+  label.field{ display:flex; flex-direction:column; gap:4px; }
+  label.field span.lbl{ font-size:11px; color:var(--muted); }
+  label.field span.lbl .tag{ color:var(--accent); font-weight:600; }
+  .field input{ background:#0f151b; border:1px solid var(--border); color:var(--text);
+    border-radius:8px; padding:9px 10px; font-size:14px; width:100%; }
+  .field input.lockable:disabled{ background:var(--lockedBg); color:var(--muted); border-style:dashed; }
+  .field input[readonly]{ background:var(--lockedBg); color:var(--accent); font-weight:600; border-style:dashed; }
+  .readonly{ background:#0f151b66; border:1px dashed var(--border); color:var(--accent);
+    border-radius:8px; padding:9px 10px; font-size:14px; font-weight:600; }
+  .hint{ font-size:10px; color:var(--muted); line-height:1.3; }
+  .historyRow{ display:flex; align-items:center; justify-content:space-between; padding:10px 0;
+    border-bottom:1px solid var(--border); }
+  .historyDate{ font-size:13px; font-weight:600; }
+  .historyMeta{ font-size:12px; color:var(--muted); flex:1; margin-left:10px; }
+  .smallBtn{ background:transparent; border:1px solid var(--border); color:var(--accent);
+    border-radius:6px; padding:6px 10px; font-size:12px; cursor:pointer; }
+  .footerBar{ position:fixed; bottom:0; left:0; right:0; background:var(--panel);
+    border-top:1px solid var(--border); padding:12px 16px; display:flex; flex-direction:column; gap:6px; z-index:10;}
+  .errorText{ color:var(--danger); font-size:12px; }
+  .primaryBtn{ background:var(--accent); border:none; color:#1a1204; font-weight:700;
+    border-radius:10px; padding:13px 16px; font-size:14px; cursor:pointer; width:100%; }
+  .overlay{ position:fixed; inset:0; background:#000000cc; display:none; align-items:flex-end; z-index:50; }
+  .overlay.show{ display:flex; }
+  .reportModal{ background:var(--panel); border-top-left-radius:16px; border-top-right-radius:16px;
+    padding:16px; width:100%; max-height:85vh; display:flex; flex-direction:column; gap:12px; }
+  .reportHeaderRow{ display:flex; justify-content:space-between; align-items:center; }
+  .reportHeaderTitle{ font-size:15px; font-weight:700; }
+  .closeBtn{ background:transparent; border:none; color:var(--muted); font-size:18px; cursor:pointer; }
+  #reportText{ background:#0f151b; border:1px solid var(--border); color:var(--text); border-radius:10px;
+    padding:12px; font-size:12.5px; line-height:1.5; min-height:40vh; width:100%; resize:vertical;
+    font-family:'SF Mono',Menlo,Consolas,monospace; }
+  .reportActions{ display:flex; align-items:center; gap:12px; }
+  .copyStatus{ font-size:12px; color:var(--accent); }
+  .emptyHint{ color:var(--muted); font-size:13px; }
+  #loadingScreen{ display:none; }
+  #syncStatus{ font-size:11px; color:var(--muted); padding:6px 16px; text-align:center; border-bottom:1px solid var(--border); }
+  #googleBar{ display:flex; align-items:center; justify-content:space-between; gap:10px; padding:8px 16px;
+    background:var(--panel); border-bottom:1px solid var(--border); font-size:12px; }
+  #googleStatus{ color:var(--muted); flex:1; }
+  #googleStatus.connected{ color:#7dd88a; }
+  #googleStatus.warn{ color:var(--accent); }
+  .googleBtn{ background:transparent; border:1px solid var(--border); color:var(--accent); border-radius:8px;
+    padding:6px 12px; font-size:12px; cursor:pointer; white-space:nowrap; }
+  .googleBtn:disabled{ opacity:0.5; cursor:default; }
+  #fatalError{ display:none; background:#3a1414; color:#ffb4a8; padding:16px; font-family:monospace; font-size:12px; white-space:pre-wrap; border-bottom:2px solid #e8664d; }
+</style>
+</head>
+<body>
+<div id="fatalError"></div>
+<div id="loadingScreen">Loading site data…</div>
+
+<div id="appRoot">
+  <div id="syncStatus">Starting…</div>
+  <div id="googleBar">
+    <span id="googleStatus">Checking Google connection…</span>
+    <button class="googleBtn" id="googleConnectBtn" type="button">Connect Google</button>
+  </div>
+  <header class="top">
+    <div>
+      <div class="eyebrow">DAILY SITE REPORT</div>
+      <div class="title"><span id="titleProject">N25</span> · <span id="titleSection">Sec I -758 CTE</span></div>
+    </div>
+    <div><input type="date" id="f_date" /></div>
+  </header>
+
+  <div class="lockBar">
+    <label>
+      <span class="switch"><input type="checkbox" id="unlockToggle" /><span class="slider"></span></span>
+      <span>Edit fixed values</span>
+    </label>
+    <span class="lockHint" id="lockHint">Off = fixed values are protected. Only Date, "Today" inputs, and totals update daily.</span>
+  </div>
+
+  <nav class="tabs" id="tabBar">
+    <button class="tabbtn active" data-tab="header">Overview</button>
+    <button class="tabbtn" data-tab="survey">Design & Survey</button>
+    <button class="tabbtn" data-tab="works">Earthworks</button>
+    <button class="tabbtn" data-tab="culverts">Culverts</button>
+    <button class="tabbtn" data-tab="bridges">Bridges</button>
+    <button class="tabbtn" data-tab="weekly">Weekly</button>
+    <button class="tabbtn" data-tab="history">History</button>
+  </nav>
+
+  <main>
+    <!-- OVERVIEW -->
+    <div class="pane active" data-pane="header">
+      <div class="card">
+        <div class="cardTitle">Project cost & totals</div>
+        <div class="cardSub">Fixed unless you unlock editing above</div>
+        <div class="grid">
+          <label class="field"><span class="lbl">Project name</span><input class="lockable" type="text" id="f_projectName" /></label>
+          <label class="field"><span class="lbl">Section title</span><input class="lockable" type="text" id="f_sectionTitle" /></label>
+          <label class="field"><span class="lbl">Total CA Cost (Rs Bn)</span><input class="lockable" type="number" id="f_totalCACostBn" /></label>
+          <label class="field"><span class="lbl">Total Mob Adv (Rs Bn)</span><input class="lockable" type="number" id="f_totalMobAdvBn" /></label>
+          <label class="field"><span class="lbl">Released by Client (Rs Bn)</span><input class="lockable" type="number" id="f_relByClientBn" /></label>
+          <label class="field"><span class="lbl">Total Vetted Work Done (Mn)</span><input class="lockable" type="number" id="f_totalVettedWorkDoneMn" /></label>
+        </div>
+      </div>
+      <div class="card">
+        <div class="cardTitle">Updates daily — automatic</div>
+        <div class="cardSub">Locked by default like other fixed values; unlock above if you ever need to override one manually</div>
+        <div class="grid">
+          <label class="field"><span class="lbl">Today's Work Done (Mn) <span class="tag">editable — enter manually</span></span><input type="number" id="f_todayWorkDoneMn" placeholder="0" />
+            <span class="hint">Auto-sums as you enter today's figures across tabs — or type your own number directly here anytime, locked or not</span></label>
+          <label class="field"><span class="lbl">Total Work Done so far (Mn) <span class="tag">auto — not editable</span></span><input type="number" id="f_totalWorkDoneMn" readonly />
+            <span class="hint">Auto = previous total + Today's Work Done, updates the instant you type above</span></label>
+        </div>
+      </div>
+    </div>
+
+    <!-- SURVEY -->
+    <div class="pane" data-pane="survey">
+      <div class="card">
+        <div class="cardTitle">Design & survey</div>
+        <div class="cardSub">Fixed values — edit only when you unlock editing above</div>
+        <div class="grid">
+          <label class="field"><span class="lbl">IFC received</span><input class="lockable" type="number" id="f_ifcReceived" /></label>
+          <label class="field"><span class="lbl">C/L Marking total (Km)</span><input class="lockable" type="number" id="f_clMkTotalKm" /></label>
+          <label class="field"><span class="lbl">NSL total achieved (Km)</span><input class="lockable" type="number" id="f_nslTotalKm" /></label>
+          <label class="field"><span class="lbl">Total culverts (target)</span><input class="lockable" type="number" id="f_totalCulverts" /></label>
+          <label class="field"><span class="lbl">Culvert invert lvl — total achieved</span><input class="lockable" type="number" id="f_culvertInvertTotalAchieved" /></label>
+        </div>
+      </div>
+    </div>
+
+    <!-- WORKS -->
+    <div class="pane" data-pane="works" id="worksPane"></div>
+
+    <!-- CULVERTS -->
+    <div class="pane" data-pane="culverts">
+      <div class="card">
+        <div class="cardTitle">Culverts — today</div>
+        <div class="grid">
+          <label class="field"><span class="lbl">Today achieved (Mn)</span><input type="number" id="f_culverts_todayMn" /></label>
+          <label class="field"><span class="lbl">Total culverts <span class="tag">fixed</span></span><input class="lockable" type="number" id="f_culverts_total" /></label>
+        </div>
+      </div>
+      <div class="card" id="culvertStagesCard">
+        <div class="cardTitle">Culverts — stage progress</div>
+        <div class="cardSub">Each stage's total stays fixed; add today's count and it adds on automatically</div>
+        <div class="grid" id="culvertStagesGrid"></div>
+      </div>
+      <div class="card">
+        <div class="cardTitle">Culverts — status notes</div>
+        <div class="grid">
+          <label class="field"><span class="lbl">Wing walls (free text) <span class="tag">editable daily</span></span><input type="text" id="f_culverts_wingWalls" /></label>
+          <label class="field"><span class="lbl">Approach slab (free text) <span class="tag">editable daily</span></span><input type="text" id="f_culverts_apchSlab" /></label>
+        </div>
+      </div>
+      <div class="card" id="culvertShopCard">
+        <div class="cardTitle">Culvert shop drawings</div>
+        <div class="cardSub">Fixed totals; today's count adds on automatically</div>
+        <div class="grid" id="culvertShopGrid"></div>
+      </div>
+    </div>
+
+    <!-- BRIDGES -->
+    <div class="pane" data-pane="bridges">
+      <div class="card">
+        <div class="cardTitle">Bridges — today</div>
+        <div class="grid"><label class="field"><span class="lbl">Today achieved (Mn)</span><input type="number" id="f_bridges_todayMn" /></label></div>
+      </div>
+      <div id="bridgeCountsHost"></div>
+    </div>
+
+    <!-- HISTORY -->
+    <!-- WEEKLY -->
+    <div class="pane" data-pane="weekly">
+      <div class="card">
+        <div class="cardTitle">Weekly report settings</div>
+        <div class="cardSub">Fixed values used only in the weekly message — edit when you unlock editing above</div>
+        <div class="grid">
+          <label class="field"><span class="lbl">Weekly title</span><input class="lockable" type="text" id="f_weeklyTitle" /></label>
+          <label class="field"><span class="lbl">No of Bridges (Total)</span><input class="lockable" type="number" id="f_totalBridges" /></label>
+          <label class="field"><span class="lbl">Rel by Client — IPC-1 (Mn)</span><input class="lockable" type="number" id="f_ipc1Mn" /></label>
+          <label class="field"><span class="lbl">Rel by Client — IPC-2 (Mn)</span><input class="lockable" type="number" id="f_ipc2Mn" /></label>
+        </div>
+      </div>
+      <div class="card">
+        <div class="cardTitle">Weekly summary</div>
+        <div class="cardSub">Built from your daily entries stored in the cloud backup — pick a date range and generate a rollup for the week</div>
+        <div class="grid">
+          <label class="field"><span class="lbl">From</span><input type="date" id="f_weekFrom" /></label>
+          <label class="field"><span class="lbl">To</span><input type="date" id="f_weekTo" /></label>
+        </div>
+      </div>
+      <button class="primaryBtn" id="weeklyBtn" style="margin:0 16px; width:calc(100% - 32px);">Generate weekly summary</button>
+      <div class="hint" style="padding:0 16px;">Generates your WhatsApp-style weekly message — cut/fill/sub-grade/sub-base quantities summed for the week and shown in Mn CuM, culvert & bridge counts as of the end of the week, plus IPC-1/IPC-2 releases.</div>
+    </div>
+
+    <!-- HISTORY -->
+    <div class="pane" data-pane="history">
+      <div class="card">
+        <div class="cardTitle">Saved reports — cloud backup</div>
+        <div class="cardSub">Every day you save is stored here automatically; this is the data the weekly summary pulls from</div>
+        <div id="historyList"><div class="emptyHint">No saved reports yet. Generate one from the Overview tab.</div></div>
+      </div>
+    </div>
+  </main>
+
+  <div class="footerBar">
+    <div class="errorText" id="errorText" style="display:none;"></div>
+    <button class="primaryBtn" id="saveBtn">Save today & generate report</button>
+  </div>
+
+  <div class="overlay" id="overlay">
+    <div class="reportModal">
+      <div class="reportHeaderRow">
+        <div class="reportHeaderTitle" id="reportHeaderTitle">Daily report</div>
+        <button class="closeBtn" id="closeReport">✕</button>
+      </div>
+      <textarea id="reportText" readonly></textarea>
+      <div class="reportActions">
+        <button class="primaryBtn" id="copyBtn">Copy for WhatsApp</button>
+        <span class="copyStatus" id="copyStatus"></span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+function showFatalError(msg){
+  try {
+    var el = document.getElementById("fatalError");
+    if (el){ el.style.display = "block"; el.textContent = "Something went wrong:\n" + msg; }
+  } catch(e2){}
+}
+window.onerror = function(message, source, lineno, colno, error){
+  showFatalError(message + " (line " + lineno + ", col " + colno + ")");
+  return false;
+};
+
+(function(){
+  "use strict";
+  var STORAGE_KEY = "site-progress-v2";
+
+  // ---------- Google Drive persistence ----------
+  // Data is stored as one JSON file in the user's hidden Drive "appDataFolder".
+  // See the setup comment at the top of <head> for the one-time Google Cloud
+  // Console steps required before GOOGLE_CLIENT_ID is filled in.
+  var CFG = (window.APP_CONFIG || {});
+  var GOOGLE_CLIENT_ID = CFG.GOOGLE_CLIENT_ID || "";
+  var APPS_SCRIPT_URL = CFG.APPS_SCRIPT_URL || "";
+  var APP_SECRET = CFG.APP_SECRET || "";
+  var DRIVE_FILE_NAME = CFG.DRIVE_FILE_NAME || "site-progress-tracker-data.json";
+  var DRIVE_SCOPE = CFG.DRIVE_SCOPE || "https://www.googleapis.com/auth/drive.appdata";
+  var TOKEN_CACHE_KEY = "site-progress-google-token-v1"; // sessionStorage only — never the raw data
+
+  var google_ = {
+    tokenClient: null,
+    accessToken: null,
+    tokenExpiresAt: 0,
+    fileId: null,
+    ready: false,     // GIS script loaded + client id configured
+    connected: false  // we currently hold a usable access token
+  };
+
+  function driveConfigured(){ return !!GOOGLE_CLIENT_ID; }
+
+  function setGoogleStatus(text, mode){
+    var el = $("googleStatus");
+    if (!el) return;
+    el.textContent = text;
+    el.className = mode ? mode : "";
+  }
+
+  function saveTokenToSession(token, expiresInSec){
+    try {
+      sessionStorage.setItem(TOKEN_CACHE_KEY, JSON.stringify({
+        token: token, expiresAt: Date.now() + (expiresInSec*1000) - 30000
+      }));
+    } catch(e){}
+  }
+  function readTokenFromSession(){
+    try {
+      var raw = sessionStorage.getItem(TOKEN_CACHE_KEY);
+      if (!raw) return null;
+      var parsed = JSON.parse(raw);
+      if (parsed && parsed.token && parsed.expiresAt > Date.now()) return parsed;
+    } catch(e){}
+    return null;
+  }
+
+  var gsiLoadAttempted = false;
+  var gsiWaitStartedAt = null;
+
+  function loadGsiScript(){
+    if (gsiLoadAttempted) return;
+    gsiLoadAttempted = true;
+    var s = document.createElement("script");
+    s.src = "https://accounts.google.com/gsi/client";
+    s.async = true;
+    s.onload = function(){ /* initGoogle's poll will pick this up */ };
+    s.onerror = function(){ window.__gsiLoadFailed = true; };
+    document.head.appendChild(s);
+  }
+
+  function initGoogle(){
+    if (!driveConfigured()){
+      setGoogleStatus("Google Drive not set up yet — see setup notes in the file. Using fallback storage.", "warn");
+      $("googleConnectBtn").disabled = true;
+      $("googleConnectBtn").textContent = "Not configured";
+      return;
+    }
+    if (!gsiWaitStartedAt) gsiWaitStartedAt = Date.now();
+    loadGsiScript();
+    if (typeof google === "undefined" || !google.accounts || !google.accounts.oauth2){
+      if (window.__gsiLoadFailed){
+        setGoogleStatus("Google's sign-in script was blocked by the network/browser (request failed). Try a different network, or disable any content/ad blocker, VPN, or DNS filter, then reload.", "warn");
+        return;
+      }
+      var waitedMs = Date.now() - gsiWaitStartedAt;
+      if (waitedMs > 10000){
+        setGoogleStatus("Google's sign-in script hasn't responded after 10s — likely blocked silently (firewall, DNS filter, or corporate/carrier network). Try mobile data vs Wi-Fi, or a different network, then reload.", "warn");
+        return;
+      }
+      // GIS script hasn't loaded yet (slow network) — retry briefly.
+      setGoogleStatus("Loading Google sign-in…", null);
+      setTimeout(initGoogle, 400);
+      return;
+    }
+    google_.ready = true;
+    google_.tokenClient = google.accounts.oauth2.initTokenClient({
+      client_id: GOOGLE_CLIENT_ID,
+      scope: DRIVE_SCOPE,
+      callback: "" // set per-request below
+    });
+
+    var cached = readTokenFromSession();
+    if (cached){
+      google_.accessToken = cached.token;
+      google_.connected = true;
+      setGoogleStatus("Connected to Google Drive.", "connected");
+      $("googleConnectBtn").textContent = "Reconnect";
+      afterGoogleConnected();
+    } else {
+      // Try a silent (no-popup) token request first, in case the browser
+      // still has an active Google session from a previous visit.
+      requestGoogleToken(true);
+    }
+  }
+
+  function requestGoogleToken(silent){
+    if (!google_.tokenClient) return;
+    $("googleConnectBtn").disabled = true;
+    google_.tokenClient.callback = function(resp){
+      $("googleConnectBtn").disabled = false;
+      if (resp && resp.access_token){
+        google_.accessToken = resp.access_token;
+        google_.connected = true;
+        saveTokenToSession(resp.access_token, resp.expires_in || 3500);
+        setGoogleStatus("Connected to Google Drive.", "connected");
+        $("googleConnectBtn").textContent = "Reconnect";
+        afterGoogleConnected();
+      } else if (!silent){
+        setGoogleStatus("Google sign-in didn't complete. Using fallback storage.", "warn");
+      } else {
+        setGoogleStatus("Not connected to Google Drive — tap Connect to enable cloud sync.", "warn");
+      }
+    };
+    try {
+      google_.tokenClient.requestAccessToken({ prompt: silent ? "none" : "consent" });
+    } catch(e){
+      $("googleConnectBtn").disabled = false;
+      if (!silent) setGoogleStatus("Couldn't reach Google — using fallback storage.", "warn");
+    }
+  }
+
+  // Called once we have a fresh access token: locate (or create) the data
+  // file in the Drive appDataFolder, then (re)load whatever's in it.
+  function afterGoogleConnected(){
+    driveFindFile().then(function(id){
+      google_.fileId = id;
+      return id ? driveReadFile(id) : null;
+    }).then(function(remoteJson){
+      if (remoteJson){
+        try {
+          var parsed = JSON.parse(remoteJson);
+          window._history = parsed.history || [];
+          populateForm(parsed.current || defaultData());
+          renderHistory(window._history);
+          setGoogleStatus("Synced with your Google Drive data.", "connected");
+        } catch(e){
+          setGoogleStatus("Connected, but the saved file looked corrupted — starting fresh.", "warn");
+        }
+      }
+      // If no remote file yet, keep whatever is currently shown (loaded from
+      // the fallback store or defaults) and the next Save will create it.
+    }).catch(function(){
+      setGoogleStatus("Connected, but couldn't read your Drive file yet.", "warn");
+    });
+  }
+
+  function driveAuthHeader(){
+    return { "Authorization": "Bearer " + google_.accessToken };
+  }
+
+  function driveFindFile(){
+    var url = "https://www.googleapis.com/drive/v3/files"
+      + "?spaces=appDataFolder&fields=files(id,name)&q="
+      + encodeURIComponent("name='" + DRIVE_FILE_NAME + "'");
+    return fetch(url, { headers: driveAuthHeader() })
+      .then(function(r){ if (!r.ok) throw new Error("drive list failed: " + r.status); return r.json(); })
+      .then(function(data){
+        var f = (data.files || [])[0];
+        return f ? f.id : null;
+      });
+  }
+
+  function driveReadFile(fileId){
+    var url = "https://www.googleapis.com/drive/v3/files/" + fileId + "?alt=media";
+    return fetch(url, { headers: driveAuthHeader() })
+      .then(function(r){ if (!r.ok) throw new Error("drive read failed: " + r.status); return r.text(); });
+  }
+
+  function driveCreateFile(jsonText){
+    var boundary = "progtrackr_" + Date.now();
+    var metadata = { name: DRIVE_FILE_NAME, parents: ["appDataFolder"], mimeType: "application/json" };
+    var body =
+      "--" + boundary + "\r\n" +
+      "Content-Type: application/json; charset=UTF-8\r\n\r\n" +
+      JSON.stringify(metadata) + "\r\n" +
+      "--" + boundary + "\r\n" +
+      "Content-Type: application/json\r\n\r\n" +
+      jsonText + "\r\n" +
+      "--" + boundary + "--";
+    var url = "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id";
+    return fetch(url, {
+      method: "POST",
+      headers: Object.assign({ "Content-Type": "multipart/related; boundary=" + boundary }, driveAuthHeader()),
+      body: body
+    }).then(function(r){ if (!r.ok) throw new Error("drive create failed: " + r.status); return r.json(); })
+      .then(function(data){ return data.id; });
+  }
+
+  function driveUpdateFile(fileId, jsonText){
+    var url = "https://www.googleapis.com/upload/drive/v3/files/" + fileId + "?uploadType=media";
+    return fetch(url, {
+      method: "PATCH",
+      headers: Object.assign({ "Content-Type": "application/json" }, driveAuthHeader()),
+      body: jsonText
+    }).then(function(r){ if (!r.ok) throw new Error("drive update failed: " + r.status); return r.json(); });
+  }
+
+  // Writes to Drive if connected; always also writes to the fallback store
+  // (window.storage, when present) so nothing is lost if Drive is briefly
+  // unreachable. Returns true if at least one destination succeeded.
+  function driveSave(jsonText){
+    if (!google_.connected || !google_.accessToken){
+      return Promise.resolve(false);
+    }
+    var op = google_.fileId
+      ? driveUpdateFile(google_.fileId, jsonText)
+      : driveCreateFile(jsonText).then(function(id){ google_.fileId = id; });
+    return op.then(function(){ return true; }).catch(function(e){
+      setGoogleStatus("Google Drive save failed — kept in fallback storage. Will retry next save.", "warn");
+      return false;
+    });
+  }
+
+  // unit = the unit Target/Total Achieved are tracked in
+  // todayUnit = the unit "Today Achieved" is entered in
+  // todayFactor = multiply a "today" entry by this to convert it into `unit` before adding to the total
+  var WORKS = [
+    {key:"CG", label:"CG", unit:"Km", todayUnit:"m", todayFactor:0.001, rateDefault:35},
+    {key:"NGC", label:"NGC", unit:"Km", todayUnit:"m", todayFactor:0.001, rateDefault:40},
+    {key:"Cut", label:"Cut", unit:"cum", todayUnit:"cum", todayFactor:1, rateDefault:820},
+    {key:"Fill", label:"Fill", unit:"cum", todayUnit:"cum", todayFactor:1, rateDefault:710},
+    {key:"SubGrade", label:"Sub-grade", unit:"cum", todayUnit:"cum", todayFactor:1, rateDefault:1001},
+    {key:"SubBase", label:"Subbase", unit:"cum", todayUnit:"cum", todayFactor:1, rateDefault:2924},
+    {key:"ABC", label:"ABC", unit:"cum", todayUnit:"cum", todayFactor:1, rateDefault:4697}
+  ];
+
+  var CULVERT_STAGES = [
+    {key:"excav", label:"Excavation"},
+    {key:"dismantling", label:"Dismantling"},
+    {key:"lean", label:"Lean concrete"},
+    {key:"bed", label:"Bed"},
+    {key:"walls", label:"Walls"},
+    {key:"topSlab", label:"Top slab"}
+  ];
+  var CULVERT_SHOP = [
+    {key:"prep", label:"Prepared"},
+    {key:"submitted", label:"Submitted"},
+    {key:"vetted", label:"Vetted"}
+  ];
+
+  var BRIDGE_COUNTS = [
+    {key:"testPile", label:"Test Pile", verb:"Completed", hasTotal:true, hasDesignReceived:true, hasBalance:true},
+    {key:"pileLoadTest", label:"Pile Load Test", verb:"Conducted", hasTotal:true, hasBalance:true},
+    {key:"boreHoles", label:"Bore Holes", verb:"Achieved", hasTotal:true},
+    {key:"girders", label:"Girders", verb:"Completed", hasTotal:true, hasInProgress:true},
+    {key:"workingPiles", label:"Working Piles", verb:"Completed", hasTotal:true},
+    {key:"sonicTest", label:"Sonic Integrity Test", verb:"Conducted", hasTotal:true},
+    {key:"pierShafts", label:"Pier Shafts", verb:"Completed", hasTotal:true},
+    {key:"pileCaps", label:"Pile Caps", verb:"Completed", hasInProgress:true}
+  ];
+
+  function defaultData(){
+    // Baseline reflects your most recent daily report (25 Aug 2026) rolled
+    // forward — i.e. this is the starting point for your NEXT day's entry,
+    // same as if you'd hit "Save" at the end of 25 Aug.
+    var d = {
+      meta:{ projectName:"N25", sectionTitle:"Sec I -758 CTE", date:new Date().toISOString().slice(0,10),
+        weeklyTitle:"Pakistan Expressway Proj (N-25) - 494 EG" },
+      header:{ totalCACostBn:47.7, totalMobAdvBn:4.73, relByClientBn:5.4, totalWorkDoneMn:7677.769, totalVettedWorkDoneMn:5695,
+        totalBridges:37, ipc1Mn:972.18, ipc2Mn:3164 },
+      designSurvey:{ ifcReceived:7, clMkTotalKm:94.72, nslTotalKm:99.47, totalCulverts:294, culvertInvertTotalAchieved:285 },
+      works:{
+        CG:{totalTarget:100, achieved:88.974, today:0, rate:35},
+        NGC:{totalTarget:100, achieved:76.722, today:0, rate:40},
+        Cut:{totalTarget:2578026.46, achieved:1365274, today:0, rate:820},
+        Fill:{totalTarget:3198484, achieved:1984694.54, today:0, rate:710},
+        SubGrade:{totalTarget:710654, achieved:123895.81, today:0, rate:1001},
+        SubBase:{totalTarget:506133, achieved:56024.83, today:0, rate:2924},
+        ABC:{totalTarget:443199, achieved:8723.40, today:0, rate:4697}
+      },
+      culverts:{
+        todayMn:0, total:294,
+        stages:{ excav:{achieved:253,today:0}, dismantling:{achieved:216,today:0}, lean:{achieved:232,today:0},
+          bed:{achieved:212,today:0}, walls:{achieved:192,today:0}, topSlab:{achieved:177,today:0} },
+        wingWalls:"14x completed (12x in progress, 7x raft completed)",
+        apchSlab:"1x Completed (4x lean completed, steel fixing in progress (8x in progress)",
+        shop:{ prep:{achieved:240,today:0}, submitted:{achieved:230,today:0}, vetted:{achieved:220,today:0} }
+      },
+      bridges:{
+        todayMn:0,
+        testPile:{ total:23, designReceived:15, achieved:20, today:0 },
+        pileLoadTest:{ total:23, achieved:17, today:0 },
+        boreHoles:{ total:48, achieved:48, today:0 },
+        girders:{ total:457, inProgress:9, achieved:176, today:0 },
+        workingPiles:{ total:650, achieved:130, today:0 },
+        sonicTest:{ total:650, achieved:23, today:0 },
+        pierShafts:{ total:650, achieved:15, today:0 },
+        pileCaps:{ inProgress:1, achieved:3, today:0 }
+      }
+    };
+    return d;
+  }
+
+  // A real, saved history entry for 25 Aug 2026 — matching that day's actual
+  // WhatsApp message — so History and Weekly summary have genuine data to
+  // work from immediately, rather than starting completely empty. Every day
+  // you save from here on adds another real entry the same way.
+  function seedHistoryEntry(){
+    var rolled = defaultData();
+    var categories = {
+      works: {
+        CG:      { todayQty:0,     rate:35,   todayMn:0 },
+        NGC:     { todayQty:0,     rate:40,   todayMn:0 },
+        Cut:     { todayQty:3330,     rate:820,  todayMn: 3330*820/1000000 },
+        Fill:    { todayQty:7285.50,  rate:710,  todayMn: 7285.50*710/1000000 },
+        SubGrade:{ todayQty:13168.70, rate:1001, todayMn: 13168.70*1001/1000000 },
+        SubBase: { todayQty:0,     rate:2924, todayMn:0 },
+        ABC:     { todayQty:168.20,   rate:4697, todayMn: 168.20*4697/1000000 }
+      },
+      culvertsMn: 6.510,
+      bridgesMn: 3.574
+    };
+    return {
+      date: "2026-08-25",
+      todayWorkDoneMn: 35.591,
+      totalWorkDoneMnAfter: rolled.header.totalWorkDoneMn,
+      totalCACostBn: rolled.header.totalCACostBn,
+      categories: categories,
+      snapshotAfter: rolled,
+      report: "(25 Aug 2026 daily report)"
+    };
+  }
+
+  function num(v){ var n = parseFloat(v); return isNaN(n) ? 0 : n; }
+  function fmt(n, decimals){
+    if (decimals === undefined) decimals = 3;
+    var val = Number(n);
+    if (isNaN(val)) return "0";
+    return val.toLocaleString("en-US", {minimumFractionDigits:0, maximumFractionDigits:decimals});
+  }
+  // Plain (no thousands-separator) number string, safe to assign to an
+  // <input type="number"> .value — that input type silently rejects/blanks
+  // any string containing commas, unlike text shown via .textContent.
+  function fmtInput(n, decimals){
+    if (decimals === undefined) decimals = 3;
+    var val = Number(n);
+    if (isNaN(val)) return "0";
+    return String(Math.round(val * Math.pow(10, decimals)) / Math.pow(10, decimals));
+  }
+  function $(id){ return document.getElementById(id); }
+
+  // ---------- dynamic UI builders ----------
+  function buildWorksPane(){
+    var html = "";
+    WORKS.forEach(function(w){
+      html += '<div class="card"><div class="cardTitle">'+w.label+' <span class="unitTag">'+w.unit+'</span></div>';
+      html += '<div class="cardSub">Total & rate are fixed; Today Achieved is entered daily and adds on automatically</div><div class="grid">';
+      html += '<label class="field"><span class="lbl">Target total ('+w.unit+') <span class="tag">fixed</span></span><input class="lockable" type="number" id="f_works_'+w.key+'_totalTarget" /></label>';
+      html += '<label class="field"><span class="lbl">Rate (Rs / '+w.todayUnit+') <span class="tag">fixed, hidden from report</span></span><input class="lockable" type="number" id="f_works_'+w.key+'_rate" /></label>';
+      html += '<label class="field"><span class="lbl">Today achieved ('+w.todayUnit+')</span><input type="number" id="f_works_'+w.key+'_today" /></label>';
+      html += '<div class="field"><span class="lbl">Total achieved ('+w.unit+')</span><div class="readonly" id="d_works_'+w.key+'_total">0</div></div>';
+      html += '<div class="field"><span class="lbl">Today Achieved (Mn) — auto</span><div class="readonly" id="d_works_'+w.key+'_todayMn">0</div></div>';
+      html += '</div></div>';
+    });
+    $("worksPane").innerHTML = html;
+  }
+
+  function buildCulvertStages(){
+    var html = "";
+    CULVERT_STAGES.forEach(function(s){
+      html += '<label class="field"><span class="lbl">'+s.label+' — achieved <span class="tag">fixed</span></span><input class="lockable" type="number" id="f_culv_'+s.key+'_achieved" /></label>';
+      html += '<label class="field"><span class="lbl">'+s.label+' — today</span><input type="number" id="f_culv_'+s.key+'_today" /></label>';
+    });
+    $("culvertStagesGrid").innerHTML = html;
+  }
+
+  function buildCulvertShop(){
+    var html = "";
+    CULVERT_SHOP.forEach(function(s){
+      html += '<label class="field"><span class="lbl">'+s.label+' — total <span class="tag">fixed</span></span><input class="lockable" type="number" id="f_shop_'+s.key+'_achieved" /></label>';
+      html += '<label class="field"><span class="lbl">'+s.label+' — today</span><input type="number" id="f_shop_'+s.key+'_today" /></label>';
+    });
+    $("culvertShopGrid").innerHTML = html;
+  }
+
+  function buildBridgeCounts(){
+    var html = "";
+    BRIDGE_COUNTS.forEach(function(b){
+      html += '<div class="card"><div class="cardTitle">'+b.label+'</div><div class="cardSub">Total is fixed; today\'s count adds on automatically</div><div class="grid">';
+      if (b.hasTotal) html += '<label class="field"><span class="lbl">Total <span class="tag">fixed</span></span><input class="lockable" type="number" id="f_br_'+b.key+'_total" /></label>';
+      if (b.hasDesignReceived) html += '<label class="field"><span class="lbl">Design received <span class="tag">fixed</span></span><input class="lockable" type="number" id="f_br_'+b.key+'_designReceived" /></label>';
+      if (b.hasInProgress) html += '<label class="field"><span class="lbl">In progress <span class="tag">fixed</span></span><input class="lockable" type="number" id="f_br_'+b.key+'_inProgress" /></label>';
+      html += '<label class="field"><span class="lbl">'+b.verb+' — achieved <span class="tag">fixed</span></span><input class="lockable" type="number" id="f_br_'+b.key+'_achieved" /></label>';
+      html += '<label class="field"><span class="lbl">'+b.verb+' — today</span><input type="number" id="f_br_'+b.key+'_today" /></label>';
+      if (b.hasBalance) html += '<div class="field"><span class="lbl">Balance — auto</span><div class="readonly" id="d_br_'+b.key+'_balance">0</div></div>';
+      html += '</div></div>';
+    });
+    $("bridgeCountsHost").innerHTML = html;
+  }
+
+  // ---------- lock toggle ----------
+  function applyLockState(unlocked){
+    document.querySelectorAll("input.lockable").forEach(function(inp){
+      inp.disabled = !unlocked;
+    });
+    $("lockHint").textContent = unlocked
+      ? "Editing is ON — fixed values (targets, rates, costs) can be changed."
+      : 'Off = fixed values are protected. Only Date, "Today" inputs, and totals update daily.';
+  }
+
+  // ---------- populate ----------
+  function populateForm(d){
+    $("f_projectName").value = d.meta.projectName;
+    $("f_sectionTitle").value = d.meta.sectionTitle;
+    $("f_date").value = d.meta.date;
+    $("titleProject").textContent = d.meta.projectName;
+    $("titleSection").textContent = d.meta.sectionTitle;
+
+    $("f_totalCACostBn").value = d.header.totalCACostBn;
+    $("f_totalMobAdvBn").value = d.header.totalMobAdvBn;
+    $("f_relByClientBn").value = d.header.relByClientBn;
+    $("f_totalVettedWorkDoneMn").value = d.header.totalVettedWorkDoneMn;
+    $("f_totalWorkDoneMn").value = fmtInput(d.header.totalWorkDoneMn);
+    $("f_todayWorkDoneMn").value = "";
+
+    $("f_weeklyTitle").value = d.meta.weeklyTitle || "";
+    $("f_totalBridges").value = d.header.totalBridges;
+    $("f_ipc1Mn").value = d.header.ipc1Mn;
+    $("f_ipc2Mn").value = d.header.ipc2Mn;
+
+    $("f_ifcReceived").value = d.designSurvey.ifcReceived;
+    $("f_clMkTotalKm").value = d.designSurvey.clMkTotalKm;
+    $("f_nslTotalKm").value = d.designSurvey.nslTotalKm;
+    $("f_totalCulverts").value = d.designSurvey.totalCulverts;
+    $("f_culvertInvertTotalAchieved").value = d.designSurvey.culvertInvertTotalAchieved;
+
+    window._baseline = d;
+
+    WORKS.forEach(function(w){
+      var s = d.works[w.key];
+      $("f_works_"+w.key+"_totalTarget").value = s.totalTarget;
+      $("f_works_"+w.key+"_rate").value = s.rate;
+      $("f_works_"+w.key+"_today").value = s.today;
+    });
+
+    $("f_culverts_todayMn").value = d.culverts.todayMn;
+    $("f_culverts_total").value = d.culverts.total;
+    CULVERT_STAGES.forEach(function(s){
+      $("f_culv_"+s.key+"_achieved").value = d.culverts.stages[s.key].achieved;
+      $("f_culv_"+s.key+"_today").value = d.culverts.stages[s.key].today;
+    });
+    $("f_culverts_wingWalls").value = d.culverts.wingWalls;
+    $("f_culverts_apchSlab").value = d.culverts.apchSlab;
+    CULVERT_SHOP.forEach(function(s){
+      $("f_shop_"+s.key+"_achieved").value = d.culverts.shop[s.key].achieved;
+      $("f_shop_"+s.key+"_today").value = d.culverts.shop[s.key].today;
+    });
+
+    $("f_bridges_todayMn").value = d.bridges.todayMn;
+    BRIDGE_COUNTS.forEach(function(b){
+      var s = d.bridges[b.key];
+      if (b.hasTotal) $("f_br_"+b.key+"_total").value = s.total;
+      if (b.hasDesignReceived) $("f_br_"+b.key+"_designReceived").value = s.designReceived;
+      if (b.hasInProgress) $("f_br_"+b.key+"_inProgress").value = s.inProgress;
+      $("f_br_"+b.key+"_achieved").value = s.achieved;
+      $("f_br_"+b.key+"_today").value = s.today;
+    });
+
+    recomputeDisplays();
+    applyLockState($("unlockToggle").checked);
+  }
+
+  function recomputeDisplays(sourceId){
+    var totalMn = 0;
+    WORKS.forEach(function(w){
+      var b = window._baseline.works[w.key];
+      var today = num($("f_works_"+w.key+"_today").value);
+      var rate = num($("f_works_"+w.key+"_rate").value);
+      $("d_works_"+w.key+"_total").textContent = fmt(num(b.achieved) + today * w.todayFactor, 2);
+      var todayMn = today * rate / 1000000;
+      $("d_works_"+w.key+"_todayMn").textContent = fmt(todayMn);
+      totalMn += todayMn;
+    });
+    totalMn += num($("f_culverts_todayMn").value);
+    totalMn += num($("f_bridges_todayMn").value);
+
+    // Today/Total Work Done are editable — only auto-fill them when the change came from
+    // some other field. If the person is typing directly into one of these two, leave it alone.
+    if (sourceId !== "f_todayWorkDoneMn"){
+      $("f_todayWorkDoneMn").value = totalMn === 0 ? "" : fmt(totalMn);
+    }
+    if (sourceId !== "f_totalWorkDoneMn"){
+      var baseTotal = num(window._baseline.header.totalWorkDoneMn);
+      var currentToday = num($("f_todayWorkDoneMn").value);
+      $("f_totalWorkDoneMn").value = fmtInput(baseTotal + currentToday);
+    }
+
+    BRIDGE_COUNTS.forEach(function(b){
+      if (!b.hasBalance) return;
+      var base = window._baseline.bridges[b.key];
+      var total = num($("f_br_"+b.key+"_total").value);
+      var achieved = num(base.achieved) + num($("f_br_"+b.key+"_today").value);
+      $("d_br_"+b.key+"_balance").textContent = fmt(Math.max(total - achieved, 0), 0);
+    });
+  }
+
+  function formatDateDisplay(isoDate){
+    var dt = new Date(isoDate + "T00:00:00");
+    if (isNaN(dt)) return isoDate;
+    var months = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+    return String(dt.getDate()).padStart(2,"0") + " " + months[dt.getMonth()] + " " + dt.getFullYear();
+  }
+
+  // ---------- report + roll forward ----------
+  function buildReportAndRoll(){
+    var b = window._baseline;
+
+    var meta = {
+      projectName: $("f_projectName").value || "N25",
+      sectionTitle: $("f_sectionTitle").value || "",
+      date: $("f_date").value || new Date().toISOString().slice(0,10),
+      weeklyTitle: $("f_weeklyTitle").value || ""
+    };
+    var header = {
+      totalCACostBn: num($("f_totalCACostBn").value),
+      totalMobAdvBn: num($("f_totalMobAdvBn").value),
+      relByClientBn: num($("f_relByClientBn").value),
+      totalVettedWorkDoneMn: num($("f_totalVettedWorkDoneMn").value),
+      totalWorkDoneMn: num(b.header.totalWorkDoneMn),
+      totalBridges: num($("f_totalBridges").value),
+      ipc1Mn: num($("f_ipc1Mn").value),
+      ipc2Mn: num($("f_ipc2Mn").value)
+    };
+    var designSurvey = {
+      ifcReceived: num($("f_ifcReceived").value),
+      clMkTotalKm: num($("f_clMkTotalKm").value),
+      nslTotalKm: num($("f_nslTotalKm").value),
+      totalCulverts: num($("f_totalCulverts").value),
+      culvertInvertTotalAchieved: num($("f_culvertInvertTotalAchieved").value)
+    };
+
+    var works = {};
+    var worksTodayMnTotal = 0;
+    WORKS.forEach(function(w){
+      var base = b.works[w.key];
+      var today = num($("f_works_"+w.key+"_today").value);
+      var rate = num($("f_works_"+w.key+"_rate").value);
+      var totalTarget = num($("f_works_"+w.key+"_totalTarget").value);
+      var newAchieved = num(base.achieved) + today * w.todayFactor;
+      var todayMn = today * rate / 1000000;
+      worksTodayMnTotal += todayMn;
+      works[w.key] = { totalTarget:totalTarget, today:today, newAchieved:newAchieved, rate:rate, todayMn:todayMn };
+    });
+
+    var culverts = {
+      todayMn: num($("f_culverts_todayMn").value),
+      total: num($("f_culverts_total").value),
+      wingWalls: $("f_culverts_wingWalls").value,
+      apchSlab: $("f_culverts_apchSlab").value,
+      stages: {}, shop: {}
+    };
+    CULVERT_STAGES.forEach(function(s){
+      var base = b.culverts.stages[s.key];
+      var today = num($("f_culv_"+s.key+"_today").value);
+      culverts.stages[s.key] = { newAchieved: num(base.achieved) + today };
+    });
+    CULVERT_SHOP.forEach(function(s){
+      var base = b.culverts.shop[s.key];
+      var today = num($("f_shop_"+s.key+"_today").value);
+      culverts.shop[s.key] = { newAchieved: num(base.achieved) + today };
+    });
+
+    var bridges = { todayMn: num($("f_bridges_todayMn").value) };
+    BRIDGE_COUNTS.forEach(function(bItem){
+      var base = b.bridges[bItem.key];
+      var today = num($("f_br_"+bItem.key+"_today").value);
+      var entry = { newAchieved: num(base.achieved) + today };
+      if (bItem.hasTotal) entry.total = num($("f_br_"+bItem.key+"_total").value);
+      if (bItem.hasDesignReceived) entry.designReceived = num($("f_br_"+bItem.key+"_designReceived").value);
+      if (bItem.hasInProgress) entry.inProgress = num($("f_br_"+bItem.key+"_inProgress").value);
+      if (bItem.hasBalance) entry.balance = Math.max(entry.total - entry.newAchieved, 0);
+      bridges[bItem.key] = entry;
+    });
+
+    // Today/Total Work Done are user-editable — use whatever is currently in them
+    // (the live auto-computed suggestion, unless the person typed their own override).
+    var todayWorkDoneMn = num($("f_todayWorkDoneMn").value);
+    var newTotalWorkDoneMn = num($("f_totalWorkDoneMn").value);
+
+    // ---- build WhatsApp message ----
+    var msg = "";
+    msg += "📍 *Proj Update - " + meta.projectName + "*\n\n";
+    msg += "Date: " + formatDateDisplay(meta.date) + "\n\n";
+    msg += "*" + meta.sectionTitle + "*\n\n";
+    msg += "▫ Total CA Cost - Rs *" + fmt(header.totalCACostBn,2) + " Bn*\n";
+    msg += "▫ Total Mob Adv - Rs *" + fmt(header.totalMobAdvBn,2) + " Bn*\n";
+    msg += "▫ Rel by Client - ( Mob Adv & 1st IPC ) - *Rs " + fmt(header.relByClientBn,2) + " Bn*\n";
+    msg += "▫️ Today Work Done - *" + fmt(todayWorkDoneMn) + "* Mn\n";
+    msg += "▫ Total Work Done –\n*" + fmt(newTotalWorkDoneMn) + " Mn*\n";
+    msg += "▫ Total Vetted Work Done - *" + fmt(header.totalVettedWorkDoneMn,0) + " Mn* \n\n";
+
+    msg += "🔺 ** *Design and Svy Update* **\n";
+    msg += "* IFC received: " + designSurvey.ifcReceived + "\n";
+    msg += "* C/L Mk Total:  (" + fmt(designSurvey.clMkTotalKm,2) + " Km)\n";
+    msg += "* NSL Total Achieved: " + fmt(designSurvey.nslTotalKm,2) + " Km\n";
+    msg += "* Culvert Invert Lvl — Total Culverts: " + designSurvey.totalCulverts + ":\n";
+    msg += "* Total Achieved: " + fmt(designSurvey.culvertInvertTotalAchieved,0) + " (As per Site)\n\n";
+
+    msg += "🔺 ** *Works Update* **\n\n";
+    ["CG","NGC"].forEach(function(k){
+      var s = works[k]; var label = WORKS.filter(function(w){return w.key===k;})[0].label;
+      msg += "-" + label + " \n";
+      msg += "   ▫️Total:  " + fmt(s.totalTarget,0) + " Km\n";
+      msg += "   ▫️Today Achieved: " + (s.today > 0 ? fmt(s.today,2) + " m" : "Nill") + "\n";
+      msg += "   ▫️Total Achieved: " + fmt(s.newAchieved,3) + " Km\n";
+      msg += "   ▫️Today Achieved: " + (s.todayMn > 0 ? fmt(s.todayMn,3) + " Mn" : "Nill") + "\n\n";
+    });
+    ["Cut","Fill","SubGrade","SubBase","ABC"].forEach(function(k){
+      var s = works[k]; var wdef = WORKS.filter(function(w){return w.key===k;})[0];
+      msg += "-" + wdef.label + "\n";
+      msg += "    ▫️Total " + wdef.label + ": " + fmt(s.totalTarget, k==="ABC"?0:2) + " cum\n";
+      msg += "    ▫️Today Achieved: " + (s.today > 0 ? fmt(s.today,2) + " cum" : "Nill") + " \n";
+      msg += "    ▫️Total Achieved: " + fmt(s.newAchieved,2) + " cum\n";
+      msg += "    ▫️Today Achieved: " + (s.todayMn > 0 ? fmt(s.todayMn,3) + " Mn" : "Nill") + "\n\n";
+    });
+
+    msg += "▫️*Culverts*\n";
+    msg += "▫️Today Achieved: " + fmt(culverts.todayMn,3) + " Mn\n";
+    msg += "* Total: " + culverts.total + "\n";
+    CULVERT_STAGES.forEach(function(s){
+      msg += "* " + s.label + ": " + fmt(culverts.stages[s.key].newAchieved,0) + "\n";
+    });
+    msg += "* Wing Walls: " + culverts.wingWalls + "\n";
+    msg += "* Apch Slab: " + culverts.apchSlab + "\n\n";
+    msg += " -Culverts Shop Dwgs Update\n";
+    CULVERT_SHOP.forEach(function(s){
+      msg += "* " + s.label + ": " + fmt(culverts.shop[s.key].newAchieved,0) + "\n";
+    });
+    msg += "\n";
+
+    msg += "▫️*Bridges*\n";
+    msg += "▫️Today Achieved: " + fmt(bridges.todayMn,3) + " Mn\n\n";
+    var tp = bridges.testPile;
+    msg += "* Total Test Pile: " + tp.total + " (" + tp.designReceived + "x TP design recieved ) \n";
+    msg += "* Completed: " + fmt(tp.newAchieved,0) + "\n";
+    msg += "* Bal : " + fmt(tp.balance,0) + "\n\n";
+    var plt = bridges.pileLoadTest;
+    msg += "-Pile Load Test\n";
+    msg += "* Total: " + plt.total + "\n";
+    msg += "* Conducted: " + fmt(plt.newAchieved,0) + "\n";
+    msg += "* Balance: " + fmt(plt.balance,0) + "\n\n";
+    var bh = bridges.boreHoles;
+    msg += "⁠- BRs Bore Holes Update\n";
+    msg += "* Total Achieved : " + fmt(bh.newAchieved,0) + "/" + bh.total + "\n\n";
+    var gd = bridges.girders;
+    msg += "-Girders\n";
+    msg += "* Total: " + gd.total + "\n";
+    msg += "* In progress: " + gd.inProgress + "\n";
+    msg += "* Completed: " + fmt(gd.newAchieved,0) + "\n\n";
+    var wp = bridges.workingPiles;
+    msg += "-Working Piles\n";
+    msg += "- Total: " + wp.total + "\n";
+    msg += "- Completed: " + fmt(wp.newAchieved,0) + "\n\n";
+    var st = bridges.sonicTest;
+    msg += "-Sonic Integrity Test\n";
+    msg += "- Total: " + st.total + "\n";
+    msg += "- Conducted: " + fmt(st.newAchieved,0) + "\n\n";
+    var ps = bridges.pierShafts;
+    msg += "-Pier Shafts\n";
+    msg += "- Total: " + ps.total + "\n";
+    msg += "- Completed: " + fmt(ps.newAchieved,2) + "\n\n";
+    var pc = bridges.pileCaps;
+    msg += "-Pile Caps \n";
+    msg += "- Completed: " + fmt(pc.newAchieved,0) + "x\n";
+    msg += "- In prog: " + pc.inProgress + "x\n \n";
+    msg += "FIP";
+
+    // ---- rolled baseline for next day ----
+    var rolled = {
+      meta: meta,
+      header: { totalCACostBn:header.totalCACostBn, totalMobAdvBn:header.totalMobAdvBn, relByClientBn:header.relByClientBn,
+        totalVettedWorkDoneMn:header.totalVettedWorkDoneMn, totalWorkDoneMn:newTotalWorkDoneMn,
+        totalBridges:header.totalBridges, ipc1Mn:header.ipc1Mn, ipc2Mn:header.ipc2Mn },
+      designSurvey: designSurvey,
+      works: {}, culverts: { todayMn:0, total:culverts.total, wingWalls:culverts.wingWalls, apchSlab:culverts.apchSlab, stages:{}, shop:{} },
+      bridges: { todayMn:0 }
+    };
+    WORKS.forEach(function(w){
+      var s = works[w.key];
+      rolled.works[w.key] = { totalTarget:s.totalTarget, achieved:s.newAchieved, today:0, rate:s.rate };
+    });
+    CULVERT_STAGES.forEach(function(s){ rolled.culverts.stages[s.key] = { achieved: culverts.stages[s.key].newAchieved, today:0 }; });
+    CULVERT_SHOP.forEach(function(s){ rolled.culverts.shop[s.key] = { achieved: culverts.shop[s.key].newAchieved, today:0 }; });
+    BRIDGE_COUNTS.forEach(function(bItem){
+      var e = bridges[bItem.key];
+      var out = { achieved: e.newAchieved, today:0 };
+      if (bItem.hasTotal) out.total = e.total;
+      if (bItem.hasDesignReceived) out.designReceived = e.designReceived;
+      if (bItem.hasInProgress) out.inProgress = e.inProgress;
+      rolled.bridges[bItem.key] = out;
+    });
+
+    // Per-category breakdown for this day, kept alongside the history entry so
+    // the weekly summary can re-derive totals by summing raw daily quantities
+    // and converting to Mn itself, rather than trusting one carried-forward
+    // number that can drift out of sync (see buildWeeklySummary).
+    var categories = { works:{}, culvertsMn: culverts.todayMn, bridgesMn: bridges.todayMn };
+    WORKS.forEach(function(w){
+      var s = works[w.key];
+      categories.works[w.key] = { todayQty: s.today, rate: s.rate, todayMn: s.todayMn };
+    });
+
+    return { report: msg, rolled: rolled, todayWorkDoneMn: todayWorkDoneMn, categories: categories };
+  }
+
+  var WEEKLY_WORKS_KEYS = ["Cut","Fill","SubGrade","SubBase"];
+  var WEEKLY_WORKS_LABEL = { Cut:"Cut", Fill:"Fill", SubGrade:"Sub-Grade", SubBase:"Sub Base" };
+  var WEEKLY_CULVERT_STAGE_LABEL = { excav:"Excavation", dismantling:"Dismantling", lean:"Lean",
+    bed:"Bed Concrete", walls:"Wall Concrete", topSlab:"Top Slab Concrete" };
+
+  function weeklyDateRangeDisplay(fromIso, toIso){
+    var months = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+    var f = new Date(fromIso + "T00:00:00"), t = new Date(toIso + "T00:00:00");
+    if (isNaN(f) || isNaN(t)) return fromIso + " - " + toIso;
+    return f.getDate() + " " + months[f.getMonth()] + " - " + t.getDate() + " " + months[t.getMonth()] + " " + t.getFullYear();
+  }
+  // Your reporting week runs Friday → Thursday (matches "14 Aug - 20 Aug").
+  // Given "today", this returns the most recently COMPLETED such week — e.g.
+  // on a Friday it returns the week that just ended yesterday, ready to send;
+  // on any other day it returns the last full week for reference.
+  function mostRecentCompletedWeek(today){
+    var dow = today.getDay(); // Sun=0 ... Fri=5 ... Sat=6
+    var daysSinceFriday = (dow - 5 + 7) % 7; // 0 if today IS Friday
+    var thisFriday = new Date(today.getTime() - daysSinceFriday*86400000);
+    var weekEnd = new Date(thisFriday.getTime() - 1*86400000);   // Thursday just before thisFriday
+    var weekStart = new Date(weekEnd.getTime() - 6*86400000);    // Friday, 6 days earlier
+    return { from: weekStart.toISOString().slice(0,10), to: weekEnd.toISOString().slice(0,10) };
+  }
+  function leadingNumber(text){
+    var m = /^\s*(\d+)/.exec(text || "");
+    return m ? num(m[1]) : 0;
+  }
+  function balOrNil(total, achieved){
+    var bal = Math.max(num(total) - num(achieved), 0);
+    return bal === 0 ? "Nil" : (fmt(bal, 0) + " Nos");
+  }
+
+  function buildWeeklySummary(fromDate, toDate){
+    var all = window._history || [];
+    var entries = all.filter(function(h){ return h.date >= fromDate && h.date <= toDate; });
+    entries.sort(function(a,b){ return a.date < b.date ? -1 : (a.date > b.date ? 1 : 0); });
+
+    if (entries.length === 0){
+      return "No saved daily entries found between " + formatDateDisplay(fromDate) + " and " + formatDateDisplay(toDate) + ".\n\nSave at least one daily report in that range first.";
+    }
+
+    // "This Wk" quantities: sum each work item's raw daily quantity across the
+    // week's saved entries — never a value carried over from a previous report.
+    var weeklyQty = {}; WEEKLY_WORKS_KEYS.forEach(function(k){ weeklyQty[k] = 0; });
+    var weeklyValueMn = 0; // Rs-value Mn delta for the week (rate-based), for the header line
+
+    entries.forEach(function(e){
+      if (e.categories && e.categories.works){
+        WEEKLY_WORKS_KEYS.forEach(function(k){
+          var c = e.categories.works[k];
+          if (c) weeklyQty[k] += num(c.todayQty);
+        });
+        var dayMn = 0;
+        WORKS.forEach(function(w){
+          var c = e.categories.works[w.key];
+          if (c) dayMn += num(c.todayMn);
+        });
+        dayMn += num(e.categories.culvertsMn) + num(e.categories.bridgesMn);
+        weeklyValueMn += dayMn;
+      } else {
+        // Legacy entry saved before per-category tracking existed.
+        weeklyValueMn += num(e.todayWorkDoneMn);
+      }
+    });
+
+    // "Todate" / cumulative figures: taken from the end of the selected week
+    // (the last saved entry in range), not from whatever happens to be on
+    // screen right now — so a weekly summary for a past week stays accurate
+    // even if you've since moved on to later days.
+    var last = entries[entries.length - 1];
+    var snap = last.snapshotAfter || window._baseline;
+
+    var caCostBn = num(snap.header.totalCACostBn);
+    var mobAdvBn = num(snap.header.totalMobAdvBn);
+    var vettedMn = num(snap.header.totalVettedWorkDoneMn);
+    var ipc1Mn = num(snap.header.ipc1Mn);
+    var ipc2Mn = num(snap.header.ipc2Mn);
+    // Weekly "Rel by Client" is Mob Adv + IPC-1 + IPC-2, which is a different
+    // (larger) figure than the daily report's own Rel-by-Client field — so we
+    // derive it here rather than reusing the daily value.
+    var relByClientBn = mobAdvBn + (ipc1Mn/1000) + (ipc2Mn/1000);
+    var totalBridges = num(snap.header.totalBridges);
+    var cumulativeMn = last.totalWorkDoneMnAfter !== undefined ? num(last.totalWorkDoneMnAfter) : num(snap.header.totalWorkDoneMn);
+    var weeklyTitle = (snap.meta && snap.meta.weeklyTitle) || $("f_weeklyTitle").value || "";
+    var sectionTitle = (snap.meta && snap.meta.sectionTitle) || $("f_sectionTitle").value || "";
+
+    var msg = "";
+    msg += "*AoA Sir,*\n\n";
+    msg += "*📍 Weekly Progress of " + weeklyTitle + "*\n";
+    msg += "*Dated: " + weeklyDateRangeDisplay(fromDate, toDate) + "*\n\n";
+    msg += "*🔸" + sectionTitle + "*\n";
+    msg += "▫ Total CA Cost: Rs *" + fmt(caCostBn) + " Bn*\n";
+    msg += "▫ Total Mob Adv: Rs *" + fmt(mobAdvBn) + " Bn*\n";
+    msg += "▫ Rel by Client (Mob Adv + IPC-1 & IPC-2): Rs *" + fmt(relByClientBn) + " Bn*\n";
+    msg += "▫ Total Work Done: *" + fmt(cumulativeMn) + " Mn* (*+" + fmt(weeklyValueMn) + " Mn*)\n";
+    msg += "▫ Total Vetted Work Done: *" + fmt(vettedMn,0) + " Mn*\n";
+    msg += "▫ Rel by Client (IPC-1): *" + fmt(ipc1Mn) + " Mn*\n";
+    msg += "▫️ Rel by Client (IPC-2): *" + fmt(ipc2Mn,0) + " Mn*\n\n";
+
+    msg += "▪ *Works Update*\n\n";
+    WEEKLY_WORKS_KEYS.forEach(function(k){
+      var w = snap.works[k];
+      var totalTarget = num(w.totalTarget), achieved = num(w.achieved);
+      var pct = totalTarget > 0 ? (achieved/totalTarget*100) : 0;
+      var bal = Math.max(totalTarget - achieved, 0);
+      msg += "▪ *" + WEEKLY_WORKS_LABEL[k] + "*\n";
+      msg += "▫ Total: " + fmt(totalTarget/1000000) + " Mn CuM\n";
+      msg += "▫ Achieved this Wk: " + fmt(weeklyQty[k]/1000000) + " Mn CuM\n";
+      msg += "▫ Achieved (Total): " + fmt(achieved/1000000) + " Mn CuM (" + pct.toFixed(2) + "%)\n";
+      msg += "▫ Bal: " + fmt(bal/1000000) + " Mn CuM\n\n";
+    });
+
+    msg += "▪ *Culverts*\n";
+    msg += "▫ Total: " + fmt(snap.culverts.total,0) + " Nos\n";
+    CULVERT_STAGES.forEach(function(s){
+      msg += "▫ " + WEEKLY_CULVERT_STAGE_LABEL[s.key] + " (Todate): " + fmt(snap.culverts.stages[s.key].achieved,0) + " Nos\n";
+    });
+    msg += "▫Wing Wall (Todate): " + fmt(leadingNumber(snap.culverts.wingWalls),0) + " Nos\n\n";
+
+    var bh = snap.bridges.boreHoles;
+    msg += "▪ *Brs*\n";
+    msg += "▫ No of Brs (Total): " + fmt(totalBridges,0) + " Nos\n";
+    msg += "▫ No of BH (Total): " + fmt(bh.total,0) + " Nos\n";
+    msg += "▫ BH Completed: " + fmt(bh.achieved,0) + " Nos\n";
+    msg += "▫ BH Bal: " + balOrNil(bh.total, bh.achieved) + "\n\n";
+
+    var tp = snap.bridges.testPile;
+    msg += "▪ *Test Pile*\n";
+    msg += "▫ Total: " + fmt(tp.total,0) + " Nos\n";
+    msg += "▫ Completed: " + fmt(tp.achieved,0) + " Nos\n";
+    msg += "▫ Bal: " + balOrNil(tp.total, tp.achieved) + "\n\n";
+
+    var plt = snap.bridges.pileLoadTest;
+    msg += "▪ *Pile Load Test*\n";
+    msg += "▫ Total: " + fmt(plt.total,0) + " Nos\n";
+    msg += "▫ Completed: " + fmt(plt.achieved,0) + " Nos\n";
+    msg += "▫ Bal: " + balOrNil(plt.total, plt.achieved) + "\n\n";
+
+    var gd = snap.bridges.girders;
+    msg += "▪ *Girder Casting*\n";
+    msg += "▫ Total: " + fmt(gd.total,0) + " Nos\n";
+    msg += "▫ Completed: " + fmt(gd.achieved,0) + " Nos\n";
+    msg += "▫ Bal: " + balOrNil(gd.total, gd.achieved) + "\n\n";
+
+    var wp = snap.bridges.workingPiles;
+    msg += "▪ *Brs Pile*\n";
+    msg += "▫ Total: " + fmt(wp.total,0) + " Nos\n";
+    msg += "▫ Completed: " + fmt(wp.achieved,0) + " Nos\n";
+    msg += "▫ Bal: " + balOrNil(wp.total, wp.achieved) + "\n\n";
+
+    msg += "*Sir, FIP*";
+    return msg;
+  }
+
+  function renderHistory(history){
+    var el = $("historyList");
+    if (!history || history.length === 0){
+      el.innerHTML = '<div class="emptyHint">No saved reports yet. Generate one from the Overview tab.</div>';
+      return;
+    }
+    var html = "";
+    history.forEach(function(h, i){
+      html += '<div class="historyRow"><div class="historyDate">'+formatDateDisplay(h.date)+'</div>' +
+        '<div class="historyMeta">+'+fmt(h.todayWorkDoneMn)+' Mn today</div>' +
+        '<button class="smallBtn" data-idx="'+i+'">View</button></div>';
+    });
+    el.innerHTML = html;
+    el.querySelectorAll("button[data-idx]").forEach(function(btn){
+      btn.addEventListener("click", function(){
+        var idx = parseInt(btn.getAttribute("data-idx"), 10);
+        $("reportHeaderTitle").textContent = "Daily report";
+        showReport(window._history[idx].report);
+      });
+    });
+  }
+
+  function showReport(text){
+    $("reportText").value = text;
+    $("overlay").classList.add("show");
+  }
+  function setError(msg){
+    var el = $("errorText");
+    if (msg){ el.textContent = msg; el.style.display = "block"; }
+    else { el.style.display = "none"; }
+  }
+
+  // Fallback store: the Claude artifact "window.storage" API when present.
+  // This is unchanged from before — Google Drive is tried first (when
+  // connected), and this remains the safety net either way.
+  async function loadDataFallback(){
+    try {
+      if (typeof window.storage === "undefined" || window.storage === null) return null;
+      var res = await window.storage.get(STORAGE_KEY, false);
+      if (res && res.value){
+        var parsed = JSON.parse(res.value);
+        return { current: parsed.current || defaultData(), history: parsed.history || [] };
+      }
+    } catch(e){}
+    return null;
+  }
+  async function saveDataFallback(current, history){
+    try {
+      if (typeof window.storage === "undefined" || window.storage === null) return false;
+      var result = await window.storage.set(STORAGE_KEY, JSON.stringify({current:current, history:history}), false);
+      return !!result;
+    } catch(e){
+      return false;
+    }
+  }
+
+  // Simple cloud sync via Apps Script Web app — no sign-in popup needed,
+  // since the script runs as you and is deployed with "Anyone" access.
+  async function scriptLoad(){
+    if (!APPS_SCRIPT_URL) return null;
+    try {
+      var url = APPS_SCRIPT_URL + "?secret=" + encodeURIComponent(APP_SECRET);
+      var res = await fetch(url, { method: "GET" });
+      if (!res.ok) return null;
+      var text = await res.text();
+      var parsed = JSON.parse(text);
+      if (parsed && parsed.status === "error") return null;
+      if (parsed && parsed.current) {
+        return { current: parsed.current, history: parsed.history || [] };
+      }
+    } catch(e){}
+    return null;
+  }
+  async function scriptSave(current, history){
+    if (!APPS_SCRIPT_URL) return false;
+    try {
+      var res = await fetch(APPS_SCRIPT_URL, {
+        method: "POST",
+        body: JSON.stringify({ secret: APP_SECRET, current: current, history: history })
+      });
+      if (!res.ok) return false;
+      var parsed = await res.json();
+      return parsed && parsed.status === "ok";
+    } catch(e){
+      return false;
+    }
+  }
+
+  async function loadData(){
+    if (APPS_SCRIPT_URL){
+      var remote = await scriptLoad();
+      if (remote) {
+        setGoogleStatus("Synced with your Google Drive data.", "connected");
+        return remote;
+      }
+    }
+    var fb = await loadDataFallback();
+    return fb || { current: defaultData(), history: [seedHistoryEntry()] };
+  }
+
+  // Saves via the Apps Script backend (if configured) AND the fallback
+  // store, so data is never dependent on only one of the two. Surfaces an
+  // error only if BOTH destinations fail.
+  async function saveData(current, history){
+    var scriptOk = APPS_SCRIPT_URL ? await scriptSave(current, history) : false;
+    var fallbackOk = await saveDataFallback(current, history);
+    if (!scriptOk && !fallbackOk){
+      setError("Save failed — your data may not persist. Try again.");
+    } else {
+      setError(null);
+      if (scriptOk) setGoogleStatus("Synced with your Google Drive data.", "connected");
+    }
+  }
+
+  function init(){
+    buildWorksPane();
+    buildCulvertStages();
+    buildCulvertShop();
+    buildBridgeCounts();
+
+    document.querySelectorAll(".tabbtn").forEach(function(btn){
+      btn.addEventListener("click", function(){
+        document.querySelectorAll(".tabbtn").forEach(function(b){ b.classList.remove("active"); });
+        document.querySelectorAll(".pane").forEach(function(p){ p.classList.remove("active"); });
+        btn.classList.add("active");
+        document.querySelector('.pane[data-pane="'+btn.getAttribute("data-tab")+'"]').classList.add("active");
+      });
+    });
+
+    document.body.addEventListener("input", function(e){
+      if (e.target && e.target.tagName === "INPUT") recomputeDisplays(e.target.id);
+    });
+
+    $("f_projectName").addEventListener("input", function(){ $("titleProject").textContent = this.value; });
+    $("f_sectionTitle").addEventListener("input", function(){ $("titleSection").textContent = this.value; });
+
+    $("unlockToggle").addEventListener("change", function(){ applyLockState(this.checked); });
+
+    // Old "Connect Google" sign-in button is no longer needed — cloud sync
+    // now happens automatically via the Apps Script backend (if configured).
+    if (APPS_SCRIPT_URL){
+      $("googleConnectBtn").style.display = "none";
+      setGoogleStatus("Cloud sync ready (Apps Script). Data saves automatically.", "connected");
+    } else {
+      $("googleConnectBtn").style.display = "none";
+      setGoogleStatus("Cloud sync not set up — using local/session storage only.", "warn");
+    }
+
+    (function setDefaultWeekRange(){
+      var today = new Date();
+      var wk = mostRecentCompletedWeek(today);
+      $("f_weekFrom").value = wk.from;
+      $("f_weekTo").value = wk.to;
+      if (today.getDay() === 5){ // Friday
+        var hint = document.createElement("div");
+        hint.className = "hint";
+        hint.style.cssText = "padding:0 16px; color:var(--accent); font-weight:600;";
+        hint.textContent = "It's Friday — last week's summary (" + weeklyDateRangeDisplay(wk.from, wk.to) + ") is ready to generate below.";
+        $("weeklyBtn").insertAdjacentElement("beforebegin", hint);
+      }
+    })();
+
+    $("weeklyBtn").addEventListener("click", async function(){
+      var from = $("f_weekFrom").value;
+      var to = $("f_weekTo").value;
+      if (!from || !to){ return; }
+      // Pull the latest saved history first (Drive if connected, else fallback)
+      // so the week reflects entries saved on other days/devices, not just
+      // whatever happens to still be in memory from this session.
+      $("weeklyBtn").disabled = true;
+      var originalLabel = $("weeklyBtn").textContent;
+      $("weeklyBtn").textContent = "Refreshing…";
+      try {
+        if (google_.connected && google_.fileId){
+          var remoteJson = await driveReadFile(google_.fileId).catch(function(){ return null; });
+          if (remoteJson){
+            try { window._history = (JSON.parse(remoteJson).history) || window._history; } catch(e){}
+          }
+        } else {
+          var fb = await loadDataFallback();
+          if (fb) window._history = fb.history;
+        }
+      } finally {
+        $("weeklyBtn").disabled = false;
+        $("weeklyBtn").textContent = originalLabel;
+      }
+      renderHistory(window._history);
+      var summary = buildWeeklySummary(from, to);
+      $("reportHeaderTitle").textContent = "Weekly summary";
+      showReport(summary);
+    });
+
+    $("closeReport").addEventListener("click", function(){ $("overlay").classList.remove("show"); $("reportHeaderTitle").textContent = "Daily report"; });
+    $("overlay").addEventListener("click", function(e){ if (e.target === $("overlay")) $("overlay").classList.remove("show"); });
+
+    async function tryCopyText(text){
+      // 1) Modern Clipboard API (best, but blocked in some sandboxed webviews)
+      if (navigator.clipboard && navigator.clipboard.writeText){
+        try {
+          await navigator.clipboard.writeText(text);
+          return true;
+        } catch(e){ /* fall through to next method */ }
+      }
+      // 2) Legacy execCommand fallback — works in many contexts where Clipboard API is blocked
+      var ta = $("reportText");
+      var wasReadOnly = ta.hasAttribute("readonly");
+      try {
+        ta.removeAttribute("readonly");
+        ta.focus({ preventScroll: true });
+        ta.setSelectionRange(0, ta.value.length);
+        var ok = document.execCommand("copy");
+        if (wasReadOnly) ta.setAttribute("readonly", "readonly");
+        if (ok) return true;
+      } catch(e2){
+        if (wasReadOnly) ta.setAttribute("readonly", "readonly");
+      }
+      return false;
+    }
+
+    $("copyBtn").addEventListener("click", async function(){
+      var status = $("copyStatus");
+      var ok = await tryCopyText($("reportText").value);
+      if (ok){
+        status.textContent = "Copied";
+      } else {
+        $("reportText").removeAttribute("readonly");
+        $("reportText").focus();
+        $("reportText").setSelectionRange(0, $("reportText").value.length);
+        status.textContent = "Couldn't auto-copy — text is selected, use your keyboard's Copy";
+      }
+      setTimeout(function(){ status.textContent = ""; }, 3500);
+    });
+
+    $("saveBtn").addEventListener("click", async function(){
+      $("saveBtn").disabled = true;
+      $("saveBtn").textContent = "Saving…";
+      var result = buildReportAndRoll();
+      var entry = {
+        date: $("f_date").value,
+        todayWorkDoneMn: result.todayWorkDoneMn,
+        totalWorkDoneMnAfter: result.rolled.header.totalWorkDoneMn,
+        totalCACostBn: result.rolled.header.totalCACostBn,
+        categories: result.categories,
+        snapshotAfter: result.rolled,
+        report: result.report
+      };
+      window._history = [entry].concat(window._history || []).slice(0, 400);
+      await saveData(result.rolled, window._history);
+      populateForm(result.rolled);
+      renderHistory(window._history);
+      $("reportHeaderTitle").textContent = "Daily report";
+      showReport(result.report);
+      $("saveBtn").disabled = false;
+      $("saveBtn").textContent = "Save today & generate report";
+    });
+
+    window._history = [];
+    populateForm(defaultData());
+    renderHistory([]);
+    var sync = $("syncStatus");
+    sync.textContent = "Checking for saved data…";
+
+    var storageAvailable = typeof window.storage !== "undefined" && window.storage !== null;
+    if (!storageAvailable){
+      sync.textContent = "Cloud storage isn't available here — entries will only last this session.";
+      return;
+    }
+    var settled = false;
+    var timeoutId = setTimeout(function(){
+      if (!settled){ settled = true; sync.textContent = "Cloud storage is taking a while to respond."; }
+    }, 6000);
+
+    loadData().then(function(res){
+      var wasSettled = settled;
+      settled = true;
+      clearTimeout(timeoutId);
+      window._history = res.history;
+      populateForm(res.current);
+      renderHistory(res.history);
+      sync.textContent = "Synced with your saved data.";
+    }).catch(function(e){
+      settled = true;
+      clearTimeout(timeoutId);
+      sync.textContent = "Could not reach cloud storage — entries will only last this session.";
+    });
+  }
+
+  function safeInit(){
+    try { init(); }
+    catch(e){ showFatalError((e && e.message ? e.message : String(e)) + (e && e.stack ? "\n" + e.stack : "")); }
+  }
+
+  if (document.readyState === "loading"){
+    document.addEventListener("DOMContentLoaded", safeInit);
+  } else {
+    safeInit();
+  }
+})();
+</script>
+</body>
+</html>
